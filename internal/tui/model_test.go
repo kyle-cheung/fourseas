@@ -95,6 +95,18 @@ type fakeService struct {
 	liabilityRefreshCalls  []string
 	liabilityRefreshErrs   []error
 	liabilityRefreshEffect func(*fakeService)
+
+	spendingData  app.SpendingData
+	spendingErr   error
+	spendingCalls []app.SpendingFilter
+	tablesData    []app.TableInfo
+	tablesErr     error
+	tableRowsData app.QueryResult
+	tableRowsErr  error
+	tableCalls    []string
+	sqlData       app.QueryResult
+	sqlErr        error
+	sqlCalls      []string
 }
 
 func (f *fakeService) Reconnect(_ context.Context, itemID string, _ app.Progress) (app.LinkedItem, error) {
@@ -204,6 +216,37 @@ func (f *fakeService) Unlink(_ context.Context, itemID string, _ app.Progress) (
 		return app.UnlinkResult{}, f.unlinkErr
 	}
 	return f.unlinkResult, nil
+}
+
+func (f *fakeService) Spending(_ context.Context, filter app.SpendingFilter) (app.SpendingData, error) {
+	f.spendingCalls = append(f.spendingCalls, filter)
+	if f.spendingErr != nil {
+		return app.SpendingData{}, f.spendingErr
+	}
+	return f.spendingData, nil
+}
+
+func (f *fakeService) Tables(_ context.Context) ([]app.TableInfo, error) {
+	if f.tablesErr != nil {
+		return nil, f.tablesErr
+	}
+	return f.tablesData, nil
+}
+
+func (f *fakeService) TableRows(_ context.Context, tableName string, _ int) (app.QueryResult, error) {
+	f.tableCalls = append(f.tableCalls, tableName)
+	if f.tableRowsErr != nil {
+		return app.QueryResult{}, f.tableRowsErr
+	}
+	return f.tableRowsData, nil
+}
+
+func (f *fakeService) RunSQL(_ context.Context, query string, _ int) (app.QueryResult, error) {
+	f.sqlCalls = append(f.sqlCalls, query)
+	if f.sqlErr != nil {
+		return app.QueryResult{}, f.sqlErr
+	}
+	return f.sqlData, nil
 }
 
 // content is the active screen as plain text. The interface writes styled
@@ -363,14 +406,16 @@ func TestMainNavigationAndQuit(t *testing.T) {
 	}
 	press(t, m, codeKey(tea.KeyDown))
 	press(t, m, codeKey(tea.KeyDown))
-	if m.main.cursor != 2 {
-		t.Errorf("cursor after three downs = %d, want it clamped to 2", m.main.cursor)
+	press(t, m, codeKey(tea.KeyDown))
+	if m.main.cursor != len(mainChoices)-1 {
+		t.Errorf("cursor after four downs = %d, want it clamped to %d", m.main.cursor, len(mainChoices)-1)
 	}
 	press(t, m, codeKey(tea.KeyUp))
 	press(t, m, codeKey(tea.KeyUp))
 	press(t, m, codeKey(tea.KeyUp))
+	press(t, m, codeKey(tea.KeyUp))
 	if m.main.cursor != 0 {
-		t.Errorf("cursor after three ups = %d, want it clamped to 0", m.main.cursor)
+		t.Errorf("cursor after four ups = %d, want it clamped to 0", m.main.cursor)
 	}
 
 	press(t, m, codeKey(tea.KeyEnter))
@@ -2107,8 +2152,12 @@ func openUnlink(t *testing.T, m *Model) {
 // openSync walks the main menu to the sync action and runs it.
 func openSync(t *testing.T, m *Model) tea.Cmd {
 	t.Helper()
-	press(t, m, codeKey(tea.KeyDown))
-	press(t, m, codeKey(tea.KeyDown))
+	for m.main.cursor < choiceSync {
+		press(t, m, codeKey(tea.KeyDown))
+	}
+	for m.main.cursor > choiceSync {
+		press(t, m, codeKey(tea.KeyUp))
+	}
 	if m.main.cursor != choiceSync {
 		t.Fatalf("main cursor = %d, want the sync choice", m.main.cursor)
 	}

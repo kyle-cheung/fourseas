@@ -35,6 +35,10 @@ type service interface {
 	SetNickname(context.Context, string, string) error
 	UnlinkPreview(context.Context, string) (app.UnlinkData, error)
 	Unlink(context.Context, string, app.Progress) (app.UnlinkResult, error)
+	Spending(context.Context, app.SpendingFilter) (app.SpendingData, error)
+	Tables(context.Context) ([]app.TableInfo, error)
+	TableRows(context.Context, string, int) (app.QueryResult, error)
+	RunSQL(context.Context, string, int) (app.QueryResult, error)
 }
 
 type screen uint8
@@ -49,6 +53,11 @@ const (
 	nicknameScreen
 	unlinkScreen
 	recoveryScreen
+	spendingScreen
+	spendingDetailScreen
+	tablesScreen
+	tableRowsScreen
+	sqlPromptScreen
 )
 
 type menuState struct{ cursor int }
@@ -128,6 +137,7 @@ type Model struct {
 	prompt             promptState
 	unlink             unlinkState
 	recovery           recoveryState
+	explore            exploreState
 	reconnected        app.LinkedItem
 	linked             app.LinkedItem
 	nicknameQueue      []model.AccountView
@@ -175,6 +185,10 @@ const (
 	actionRefreshOperation
 	reconnectOperation
 	reconnectSyncOperation
+	spendingOperation
+	tablesOperation
+	tableRowsOperation
+	sqlOperation
 )
 
 // progressMsg is one step of a long operation, sent from the operation's own
@@ -454,6 +468,8 @@ func (m *Model) finish(msg operationMsg) tea.Cmd {
 	case liabilitiesRefreshOperation:
 		m.markLiabilitiesEnabled(m.detail.account.ItemID)
 		return m.startPostEnableRefresh()
+	default:
+		m.finishExplore(msg)
 	}
 	return nil
 }
@@ -617,6 +633,11 @@ func (m *Model) failed(msg operationMsg) tea.Cmd {
 		m.screen = nicknameScreen
 		return m.prompt.input.Focus()
 	}
+	if msg.kind == sqlOperation {
+		m.prompt.err = msg.err
+		m.screen = sqlPromptScreen
+		return m.prompt.input.Focus()
+	}
 	// The summary of an older sync does not describe this failure.
 	m.syncResults = nil
 	var statusErr *app.ReconnectStatusError
@@ -756,6 +777,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if isPrompt(m.screen) {
 		return m.promptKey(msg)
 	}
+	if handled, cmd := m.exploreKey(msg); handled {
+		return cmd
+	}
 	return m.menuKey(msg)
 }
 
@@ -791,6 +815,8 @@ func (m *Model) submitPrompt() tea.Cmd {
 		}
 		// An empty queue means the prompt was opened to rename one account.
 		return m.startNickname(m.detail.account.AccountID, m.prompt.input.Value())
+	case sqlPromptScreen:
+		return m.submitSQL()
 	}
 	return nil
 }
@@ -927,6 +953,8 @@ func (m *Model) activate() tea.Cmd {
 			m.screen = addSetupScreen
 		case choiceSync:
 			return m.startSyncAll()
+		case choiceExplore:
+			return m.openExplore()
 		}
 	case accountsScreen:
 		if m.accounts.cursor < len(m.accounts.rows) {
@@ -1069,18 +1097,23 @@ func (m *Model) openPrompt(target screen, placeholder, value string) tea.Cmd {
 func (m *Model) closePrompt() {
 	m.prompt.input.Blur()
 	m.prompt = promptState{}
+	if m.screen == sqlPromptScreen && m.explore.sqlReturnTo != 0 {
+		m.screen = m.explore.sqlReturnTo
+		return
+	}
 	m.screen = parent(m.screen)
 }
 
 // isPrompt says whether the screen reads free text.
 func isPrompt(s screen) bool {
-	return s == customDaysScreen || s == nicknameScreen
+	return s == customDaysScreen || s == nicknameScreen || s == sqlPromptScreen
 }
 
 // quittable says whether q leaves the program from this screen. It must not
 // quit from a prompt, where q is a character.
 func quittable(s screen) bool {
-	return s == mainScreen || s == accountsScreen || s == detailScreen
+	return s == mainScreen || s == accountsScreen || s == detailScreen ||
+		s == spendingScreen || s == spendingDetailScreen || s == tablesScreen || s == tableRowsScreen
 }
 
 // parent is the screen that esc returns to.
@@ -1094,6 +1127,10 @@ func parent(s screen) screen {
 		return historyScreen
 	case nicknameScreen:
 		return detailScreen
+	case spendingDetailScreen:
+		return spendingScreen
+	case tableRowsScreen, sqlPromptScreen:
+		return tablesScreen
 	}
 	return mainScreen
 }
