@@ -18,7 +18,7 @@ import (
 )
 
 // mainChoices is the fixed order of the main screen.
-var mainChoices = []string{"Accounts", "Add account", "Sync"}
+var mainChoices = []string{"Accounts", "Add account", "Sync", "Explore"}
 
 const noAccountsMessage = "No accounts are linked yet."
 
@@ -27,6 +27,7 @@ const (
 	choiceAccounts = iota
 	choiceAdd
 	choiceSync
+	choiceExplore
 )
 
 // addSetupChoices is the fixed order of the new-account setup screen.
@@ -119,12 +120,20 @@ func (m *Model) body() string {
 		lines = m.addSetupLines()
 	case historyScreen:
 		lines = m.historyLines()
-	case customDaysScreen, nicknameScreen:
+	case customDaysScreen, nicknameScreen, sqlPromptScreen:
 		lines = m.promptLines()
 	case unlinkScreen:
 		lines = m.unlinkLines()
 	case recoveryScreen:
 		lines = m.recoveryLines()
+	case spendingScreen:
+		lines = m.spendingLines()
+	case spendingDetailScreen:
+		lines = m.spendingDetailLines()
+	case tablesScreen:
+		lines = m.tablesLines()
+	case tableRowsScreen:
+		lines = m.tableRowsLines()
 	default:
 		lines = append(m.header("Accounts"), m.footer("esc back · ctrl+c quit")...)
 	}
@@ -181,6 +190,12 @@ func (m *Model) runningLine() string {
 		return "Refreshing statement data"
 	case actionRefreshOperation:
 		return "Refreshing accounts"
+	case spendingOperation:
+		return "Loading spending"
+	case tablesOperation:
+		return "Loading DuckDB tables"
+	case tableRowsOperation, sqlOperation:
+		return "Running query"
 	}
 	return "Loading"
 }
@@ -193,6 +208,7 @@ func (m *Model) mainLines() []string {
 	notes := map[int]string{
 		choiceAccounts: mutedStyle.Render(plural(len(m.accounts.rows), "account")),
 		choiceSync:     tone.Render(status),
+		choiceExplore:  mutedStyle.Render("spending & tables"),
 	}
 
 	width := m.contentWidth()
@@ -527,10 +543,14 @@ func (m *Model) recoveryLinesFor(message string, notes []string) []string {
 
 // promptTitle names the prompt of one screen.
 func promptTitle(s screen) string {
-	if s == nicknameScreen {
+	switch s {
+	case nicknameScreen:
 		return "Name this account"
+	case sqlPromptScreen:
+		return "Run read-only SQL"
+	default:
+		return "How many days of history"
 	}
-	return "How many days of history"
 }
 
 // header is the brand of the application and the name of one screen, with a
